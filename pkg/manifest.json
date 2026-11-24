@@ -1,0 +1,24 @@
+{
+  "formatVersion": 1,
+  "name": "cmu-re-gui-lazy-apps",
+  "version": "0.0.0",
+  "author": "CMU-Revised",
+  "targetCMU": "74.00.324A",
+  "category": "System mods",
+  "description": "The HMI loads the scripts of data-only apps (favorites, network, AM radio, CD, eco energy, DAB, tutorial, system update) after the Home screen instead of before it. Any screen or alert for one of them loads it at once. Uninstall and restart to get the stock behaviour back.",
+  "minDaemon": "0.1.0",
+  "depends": "cmu-re-store (>= 0.13.4)",
+  "conflicts": "",
+  "restart": true,
+  "files": [
+    {
+      "live": "/jci/gui/framework/js/GuiFramework.js",
+      "payload": "payload/GuiFramework.diff",
+      "mode": "0755",
+      "owner": "1000:1000",
+      "type": "modify",
+      "apply": "3way",
+      "reason": "data messages for favorites, netmgmt, amradio, cd, ecoenergy, dab, tutorial and sysupdate wait until HomeScreen is up, so those apps load after it; any screen or alert for one of them loads it at once"
+    }
+  ]
+}

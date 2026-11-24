@@ -1,0 +1,122 @@
+--- a/GuiFramework.js
++++ b/GuiFramework.js
+@@ -492,6 +492,8 @@ GuiFramework.prototype.routeMmuiMsg = function(jsObject)
+         return;
+     }
+ 
++    try { if (this._cmuReHold(jsObject)) { return; } } catch (e) { log.error("cmu-re hold: " + e); } // cmu-re-gui-lazy-apps
++
+     // Process the message
+     switch(jsObject.msgType)
+     {
+@@ -2858,3 +2860,110 @@ GuiFramework.prototype.unsubscribeToSharedData = function(uiaId, sharedDataUiaId
+     }
+ }
+ 
++
++/* cmu-re-gui-lazy-apps: at boot, MMUI sends data messages ("msg") to apps that are not loaded yet.
++ * Each one loads that app's script before the next queued message runs, and the Disclaimer and
++ * HomeScreen context changes wait behind them. For the data-only apps below, "msg" messages are
++ * held until HomeScreen is up. Any other message for a held app (ctxtChg, alert, focusStack)
++ * first replays its held messages in order. 2 s after HomeScreen (fallback 40 s after the first
++ * MMUI message) the held apps load one by one, each when the framework is idle. */
++GuiFramework.prototype._cmuReDeferApps = { favorites: 1, netmgmt: 1, amradio: 1, cd: 1, ecoenergy: 1,
++    dab: 1, tutorial: 1, sysupdate: 1 };
++
++
++GuiFramework.prototype._cmuReHold = function(m)
++{
++    var self = this, st = this._cmuReSt, id;
++    if (!st)
++    {
++        st = this._cmuReSt = { held: {}, order: [], rel: {}, open: false };
++        setTimeout(function() { self._cmuReOpen(); }, 40000);
++    }
++    if (m.msgType === "ctxtChg" && m.uiaId === "system" && m.ctxtId === "HomeScreen" && !st.open)
++    {
++        setTimeout(function() { self._cmuReOpen(); }, 2000);
++    }
++    id = m.uiaId || (m.appIdList && m.appIdList[0] && m.appIdList[0].id);
++    if (!id || (m.msgType === "ctxtChg" && m.ctxtId === "Idle")) // Idle is a no-op in _contextChange: it must not load a held app
++    {
++        return false;
++    }
++    if (!st.open && !st.rel[id] && m.msgType === "msg" && this._cmuReDeferApps[id] === 1 && !this._appStack[id])
++    {
++        if (!st.held[id])
++        {
++            st.held[id] = [];
++            st.order.push(id);
++        }
++        st.held[id].push(m);
++        return true;
++    }
++    if (st.held[id])
++    {
++        var q = st.held[id];
++        delete st.held[id];
++        q.push(m);
++        this._cmuReFlush(id, q);
++        return true;
++    }
++    return false;
++};
++
++// Route q (oldest first) now. Whatever is left once the framework leaves idle goes into the queue
++// right after the message being processed, so it runs before anything that arrived later.
++GuiFramework.prototype._cmuReFlush = function(id, q)
++{
++    var cur = q[q.length - 1], k = 0, i, items = [];
++    this._cmuReSt.rel[id] = 1;
++    while (q.length > 0 && this._frameworkState == this._FWK_STATE_IDLE)
++    {
++        this.routeMmuiMsg(q.shift());
++    }
++    if (q.length === 0)
++    {
++        return;
++    }
++    for (i = 0; i < this._msgQueue.length; i++)
++    {
++        if (this._msgQueue[i].msg === cur)
++        {
++            k = i + 1;
++            break;
++        }
++    }
++    for (i = 0; i < q.length; i++)
++    {
++        items.push({ socketType : "mmui", msg : q[i] });
++    }
++    Array.prototype.splice.apply(this._msgQueue, [k, 0].concat(items));
++};
++
++GuiFramework.prototype._cmuReOpen = function()
++{
++    var self = this, st = this._cmuReSt, step;
++    if (!st || st.open)
++    {
++        return;
++    }
++    st.open = true;
++    step = function()
++    {
++        var id, q;
++        if (st.order.length === 0)
++        {
++            return;
++        }
++        if (self._frameworkState == self._FWK_STATE_IDLE && self._msgQueue.length === 0)
++        {
++            id = st.order.shift();
++            q = st.held[id];
++            if (q)
++            {
++                delete st.held[id];
++                self._cmuReFlush(id, q);
++            }
++        }
++        setTimeout(step, 250);
++    };
++    step();
++};
